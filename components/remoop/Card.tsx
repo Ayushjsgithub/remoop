@@ -1,9 +1,9 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Dimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, Spacing, Fonts, Shadows, Radius } from '@/constants/theme';
 import { Reminder } from '@/utils/types';
-import { formatDueDate, formatInterval, isDueNowOrPast } from '@/utils/date';
+import { formatDueDate, formatInterval, formatNotificationTime, isDueNowOrPast } from '@/utils/date';
 import { getEmojiForTitle } from '@/utils/emojiUtils';
 import { useAccentColor } from '@/context/ThemeColorContext';
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
@@ -13,6 +13,8 @@ import Animated, {
   withTiming, 
   runOnJS,
   withSpring,
+  withSequence,
+  withDelay,
   LinearTransition,
   FadeIn,
   FadeOutLeft
@@ -78,10 +80,42 @@ export const Card: React.FC<CardProps> = ({
   const { impact, notification } = useHaptics();
 
   const translateX = useSharedValue(0);
+  const timeScale = useSharedValue(1);
+  const badgeOpacity = useSharedValue(0);
+  const badgeTranslateY = useSharedValue(0);
+  const prevDueDateRef = useRef(reminder.nextDueDate);
 
   const dueDateText = formatDueDate(reminder.nextDueDate);
+  const timeText = formatNotificationTime(reminder.nextDueDate);
   const intervalText = formatInterval(reminder.intervalDays);
   const emoji = reminder.customEmoji || getEmojiForTitle(reminder.title);
+
+  useEffect(() => {
+    if (prevDueDateRef.current !== reminder.nextDueDate) {
+      const diffMs = reminder.nextDueDate - prevDueDateRef.current;
+      prevDueDateRef.current = reminder.nextDueDate;
+      // Trigger pop animation when time is snoozed/updated
+      if (diffMs > 0 && diffMs <= 2 * 60 * 60 * 1000) {
+        timeScale.value = withSequence(
+          withSpring(1.14, { damping: 10, stiffness: 260 }),
+          withSpring(1, { damping: 14, stiffness: 180 })
+        );
+        badgeTranslateY.value = 0;
+        badgeOpacity.value = 1;
+        badgeTranslateY.value = withTiming(-22, { duration: 900 });
+        badgeOpacity.value = withDelay(500, withTiming(0, { duration: 500 }));
+      }
+    }
+  }, [reminder.nextDueDate]);
+
+  const timeTagAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: timeScale.value }],
+  }));
+
+  const snoozeBadgeAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: badgeOpacity.value,
+    transform: [{ translateY: badgeTranslateY.value }],
+  }));
 
   const handleComplete = (event: any) => {
     notification();
@@ -171,18 +205,23 @@ export const Card: React.FC<CardProps> = ({
 
             <View style={styles.footer}>
               <View style={styles.leftFooter}>
-                <View style={styles.timeTag}>
-                  <Ionicons 
-                    name={dueDateText === 'Today' ? "alert-circle" : "notifications-outline"} 
-                    size={14} 
-                    color={dueDateText === 'Today' ? accentColor : Colors.textPrimary} 
-                  />
-                  <Text style={[
-                    styles.dueText, 
-                    dueDateText === 'Today' ? { color: accentColor, fontFamily: Fonts.bold } : null
-                  ]}>
-                    {dueDateText}
-                  </Text>
+                <View style={styles.timeTagWrapper}>
+                  <Animated.View style={[styles.snoozeUpdatedBadge, snoozeBadgeAnimatedStyle]} pointerEvents="none">
+                    <Text style={[styles.snoozeUpdatedText, { color: accentColor }]}>+1h → {timeText}</Text>
+                  </Animated.View>
+                  <Animated.View style={[styles.timeTag, timeTagAnimatedStyle]}>
+                    <Ionicons 
+                      name={dueDateText === 'Today' ? "alert-circle" : "notifications-outline"} 
+                      size={14} 
+                      color={dueDateText === 'Today' ? accentColor : Colors.textPrimary} 
+                    />
+                    <Text style={[
+                      styles.dueText, 
+                      dueDateText === 'Today' ? { color: accentColor, fontFamily: Fonts.bold } : null
+                    ]}>
+                      {dueDateText} • {timeText}
+                    </Text>
+                  </Animated.View>
                 </View>
                 <Text style={styles.intervalText}>{intervalText}</Text>
               </View>
@@ -321,6 +360,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.md,
+  },
+  timeTagWrapper: {
+    position: 'relative',
+  },
+  snoozeUpdatedBadge: {
+    position: 'absolute',
+    top: -16,
+    left: 4,
+    zIndex: 10,
+  },
+  snoozeUpdatedText: {
+    fontSize: 10,
+    fontFamily: Fonts.bold,
   },
   timeTag: {
     flexDirection: 'row',

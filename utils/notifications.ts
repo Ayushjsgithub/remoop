@@ -51,11 +51,20 @@ export const requestPermissions = async () => {
       sound: 'default',
     });
 
-    // Strong Rings (Loud Alerts)
+    // Pulse Alerts (short rhythmic buzz)
+    await Notifications.setNotificationChannelAsync('reminders-pulse-v3', {
+      name: 'Remoop Pulse Alerts',
+      importance: Notifications.AndroidImportance.HIGH,
+      vibrationPattern: [0, 150, 100, 150, 100, 150],
+      lightColor: '#FFFFFF',
+      sound: 'default',
+    });
+
+    // Strong Rings (Long Loud Alarm)
     await Notifications.setNotificationChannelAsync('reminders-strong-v3', {
-      name: 'Remoop Strong Alerts (Loud)',
+      name: 'Remoop Long Alarm (Loud)',
       importance: Notifications.AndroidImportance.MAX,
-      vibrationPattern: [0, 500, 250, 500, 250, 500, 250, 500],
+      vibrationPattern: [0, 1000, 300, 1000, 300, 1000, 300, 1000],
       lightColor: '#FFFFFF',
       sound: 'default',
       audioAttributes: {
@@ -96,7 +105,8 @@ export const scheduleBatchNotifications = async (
   title: string,
   intervalDays: number,
   startDate: number = Date.now(),
-  customEmoji?: string
+  customEmoji?: string,
+  ringModeOverride?: 'pulse' | 'long'
 ): Promise<{ notificationIds: string[], nextDueDate: number }> => {
   const notificationIds: string[] = [];
   let nextDueDate = startDate;
@@ -104,9 +114,15 @@ export const scheduleBatchNotifications = async (
   const profile = await loadProfile();
   const userName = profile?.name || 'there';
   const strongRingsEnabled = profile?.strongRingsEnabled === true;
-  const channelId = strongRingsEnabled ? 'reminders-strong-v3' : 'reminders-standard-v3';
-  const priority = strongRingsEnabled 
-    ? Notifications.AndroidNotificationPriority.MAX 
+  const effectiveRingMode = ringModeOverride || profile?.ringMode || 'pulse';
+  const useStrongChannel = !!ringModeOverride || strongRingsEnabled;
+  const channelId = useStrongChannel
+    ? (effectiveRingMode === 'long' ? 'reminders-strong-v3' : 'reminders-pulse-v3')
+    : 'reminders-standard-v3';
+  const priority = useStrongChannel
+    ? (effectiveRingMode === 'long'
+      ? Notifications.AndroidNotificationPriority.MAX
+      : Notifications.AndroidNotificationPriority.HIGH)
     : Notifications.AndroidNotificationPriority.DEFAULT;
   
   let batchCount = 1;
@@ -178,9 +194,14 @@ export const testLocalNotification = async () => {
   const profile = await loadProfile();
   const userName = profile?.name || 'there';
   const strongRingsEnabled = profile?.strongRingsEnabled === true;
-  const channelId = strongRingsEnabled ? 'reminders-strong-v3' : 'reminders-standard-v3';
-  const priority = strongRingsEnabled 
-    ? Notifications.AndroidNotificationPriority.MAX 
+  const ringMode = profile?.ringMode || 'pulse';
+  const channelId = strongRingsEnabled
+    ? (ringMode === 'long' ? 'reminders-strong-v3' : 'reminders-pulse-v3')
+    : 'reminders-standard-v3';
+  const priority = strongRingsEnabled
+    ? (ringMode === 'long'
+      ? Notifications.AndroidNotificationPriority.MAX
+      : Notifications.AndroidNotificationPriority.HIGH)
     : Notifications.AndroidNotificationPriority.DEFAULT;
 
   const reminders = await loadReminders();
@@ -214,6 +235,11 @@ export const testLocalNotification = async () => {
 export const snoozeReminder = async (reminderId: string, title: string) => {
   const profile = await loadProfile();
   const userName = profile?.name || 'there';
+  const strongRingsEnabled = profile?.strongRingsEnabled === true;
+  const ringMode = profile?.ringMode || 'pulse';
+  const channelId = strongRingsEnabled
+    ? (ringMode === 'long' ? 'reminders-strong-v3' : 'reminders-pulse-v3')
+    : 'reminders-standard-v3';
   const emoji = getEmojiForTitle(title);
 
   await Notifications.scheduleNotificationAsync({
@@ -228,6 +254,7 @@ export const snoozeReminder = async (reminderId: string, title: string) => {
     trigger: {
       type: SchedulableTriggerInputTypes.TIME_INTERVAL,
       seconds: 3600, // 1 hour
+      channelId,
     } as any,
   });
 };

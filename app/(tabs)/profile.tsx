@@ -17,7 +17,7 @@ import {
   rescheduleAllNotifications,
   seedData,
 } from "@/utils/storage";
-import { UserProfile } from "@/utils/types";
+import { UserProfile, DashboardLayout } from "@/utils/types";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import * as Notifications from "expo-notifications";
@@ -63,6 +63,9 @@ export default function ProfileScreen() {
   const [fabColor, setFabColor] = useState(Colors.palette.green);
   const [hapticsEnabled, setHapticsEnabled] = useState(true);
   const [strongRingsEnabled, setStrongRingsEnabled] = useState(false);
+  const [ringMode, setRingMode] = useState<'pulse' | 'long'>('pulse');
+  const [dashboardLayout, setDashboardLayout] = useState<DashboardLayout>('circles');
+  const [showHomePills, setShowHomePills] = useState(true);
   const [loading, setLoading] = useState(false);
   const [importModalVisible, setImportModalVisible] = useState(false);
   const [importJson, setImportJson] = useState("");
@@ -90,6 +93,9 @@ export default function ProfileScreen() {
       setFabColor(profile.fabColor || Colors.palette.green);
       setHapticsEnabled(profile.hapticsEnabled !== false);
       setStrongRingsEnabled(profile.strongRingsEnabled === true);
+      setRingMode(profile.ringMode || 'pulse');
+      setDashboardLayout(profile.dashboardLayout || 'circles');
+      setShowHomePills(profile.showHomePills !== false);
     }
     loadHistoryData();
   }, [profile]);
@@ -107,6 +113,29 @@ export default function ProfileScreen() {
     }
   };
 
+  const persistProfilePatch = async (patch: Partial<UserProfile>, reschedule = false) => {
+    try {
+      const nextProfile: UserProfile = {
+        name: name.trim() || profile?.name || 'Friend',
+        avatarUri,
+        fabColor,
+        setupComplete: true,
+        hapticsEnabled,
+        strongRingsEnabled,
+        ringMode,
+        dashboardLayout,
+        showHomePills,
+        ...patch,
+      };
+      await updateProfile(nextProfile);
+      if (reschedule) {
+        await rescheduleAllNotifications();
+      }
+    } catch (e) {
+      console.error('Auto-save failed:', e);
+    }
+  };
+
   const handleUpdate = async () => {
     if (!name.trim()) {
       showError("Required", "Please enter your name");
@@ -115,7 +144,8 @@ export default function ProfileScreen() {
 
     setLoading(true);
     const strongRingsChanged =
-      profile?.strongRingsEnabled !== strongRingsEnabled;
+      profile?.strongRingsEnabled !== strongRingsEnabled ||
+      (profile?.ringMode || 'pulse') !== ringMode;
     const newProfile: UserProfile = {
       name: name.trim(),
       avatarUri,
@@ -123,6 +153,9 @@ export default function ProfileScreen() {
       setupComplete: true,
       hapticsEnabled,
       strongRingsEnabled,
+      ringMode,
+      dashboardLayout,
+      showHomePills,
     };
 
     try {
@@ -336,8 +369,10 @@ export default function ProfileScreen() {
             <TouchableOpacity
               activeOpacity={0.8}
               onPress={() => {
+                const next = !hapticsEnabled;
                 impact("light");
-                setHapticsEnabled(!hapticsEnabled);
+                setHapticsEnabled(next);
+                persistProfilePatch({ hapticsEnabled: next });
               }}
               style={[
                 styles.toggleContainer,
@@ -367,13 +402,15 @@ export default function ProfileScreen() {
             <CarbonFiberBackground />
             <View style={{ flex: 1, marginRight: Spacing.sm }}>
               <Text style={styles.hapticsTitle}>Rings</Text>
-              <Text style={styles.hapticsSubtitle}>Alerts & vibration</Text>
+              <Text style={styles.hapticsSubtitle}>Alerts & notifications</Text>
             </View>
             <TouchableOpacity
               activeOpacity={0.8}
               onPress={() => {
+                const next = !strongRingsEnabled;
                 impact("light");
-                setStrongRingsEnabled(!strongRingsEnabled);
+                setStrongRingsEnabled(next);
+                persistProfilePatch({ strongRingsEnabled: next }, true);
               }}
               style={[
                 styles.toggleContainer,
@@ -397,6 +434,157 @@ export default function ProfileScreen() {
                 ]}
               />
             </TouchableOpacity>
+          </View>
+
+          {strongRingsEnabled && (
+            <View style={styles.ringModeRow}>
+              <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={() => {
+                  impact("light");
+                  setRingMode('pulse');
+                  persistProfilePatch({ ringMode: 'pulse' }, true);
+                }}
+                style={[
+                  styles.ringModeChip,
+                  ringMode === 'pulse' && {
+                    borderColor: fabColor,
+                    backgroundColor: hexToRgba(fabColor, 0.14),
+                  },
+                ]}
+              >
+                <Ionicons
+                  name="pulse-outline"
+                  size={16}
+                  color={ringMode === 'pulse' ? fabColor : Colors.textSecondary}
+                />
+                <Text
+                  style={[
+                    styles.ringModeText,
+                    ringMode === 'pulse' && { color: fabColor },
+                  ]}
+                >
+                  Pulse Notification
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={() => {
+                  impact("light");
+                  setRingMode('long');
+                  persistProfilePatch({ ringMode: 'long' }, true);
+                }}
+                style={[
+                  styles.ringModeChip,
+                  ringMode === 'long' && {
+                    borderColor: fabColor,
+                    backgroundColor: hexToRgba(fabColor, 0.14),
+                  },
+                ]}
+              >
+                <Ionicons
+                  name="alarm-outline"
+                  size={16}
+                  color={ringMode === 'long' ? fabColor : Colors.textSecondary}
+                />
+                <Text
+                  style={[
+                    styles.ringModeText,
+                    ringMode === 'long' && { color: fabColor },
+                  ]}
+                >
+                  Long Alarm
+                </Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
+          <View style={styles.section}>
+            <View style={styles.hapticsRow}>
+              <CarbonFiberBackground />
+              <View style={{ flex: 1, marginRight: Spacing.sm }}>
+                <Text style={styles.hapticsTitle}>Home Pills</Text>
+                <Text style={styles.hapticsSubtitle}>Show summary pills on Home</Text>
+              </View>
+              <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={() => {
+                  const next = !showHomePills;
+                  impact("light");
+                  setShowHomePills(next);
+                  persistProfilePatch({ showHomePills: next });
+                }}
+                style={[
+                  styles.toggleContainer,
+                  showHomePills
+                    ? { backgroundColor: fabColor }
+                    : { backgroundColor: Colors.surfaceRaised },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.toggleThumb,
+                    showHomePills
+                      ? {
+                          transform: [{ translateX: 20 }],
+                          backgroundColor: "#000",
+                        }
+                      : {
+                          transform: [{ translateX: 0 }],
+                          backgroundColor: Colors.textMuted,
+                        },
+                  ]}
+                />
+              </TouchableOpacity>
+            </View>
+            {showHomePills && (
+              <View style={styles.layoutGrid}>
+              {(
+                [
+                  { key: 'grid', label: 'Grid Cards', icon: 'grid-outline' },
+                  { key: 'circles', label: 'Circle Pills', icon: 'ellipse-outline' },
+                  { key: 'rings', label: 'Story Rings', icon: 'radio-button-off-outline' },
+                  { key: 'bar', label: 'Glass Bar', icon: 'remove-outline' },
+                  { key: 'chips', label: 'Slim Chips', icon: 'pricetags-outline' },
+                ] as { key: DashboardLayout; label: string; icon: keyof typeof Ionicons.glyphMap }[]
+              ).map((item) => {
+                const active = dashboardLayout === item.key;
+                return (
+                  <TouchableOpacity
+                    key={item.key}
+                    activeOpacity={0.8}
+                    onPress={() => {
+                      impact("light");
+                      setDashboardLayout(item.key);
+                      persistProfilePatch({ dashboardLayout: item.key });
+                    }}
+                    style={[
+                      styles.layoutChip,
+                      active && {
+                        borderColor: fabColor,
+                        backgroundColor: hexToRgba(fabColor, 0.14),
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name={item.icon}
+                      size={15}
+                      color={active ? fabColor : Colors.textSecondary}
+                    />
+                    <Text
+                      style={[
+                        styles.ringModeText,
+                        active && { color: fabColor },
+                      ]}
+                    >
+                      {item.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+              </View>
+            )}
           </View>
 
           <View style={styles.dataButtons}>
@@ -704,6 +892,48 @@ const styles = StyleSheet.create({
   dataButtons: {
     flexDirection: "row",
     gap: Spacing.md,
+  },
+  ringModeRow: {
+    flexDirection: "row",
+    gap: Spacing.sm,
+    marginBottom: Spacing.md,
+    marginTop: -Spacing.xs,
+  },
+  layoutGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: Spacing.sm,
+  },
+  layoutChip: {
+    width: "48%",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: Spacing.sm,
+    paddingHorizontal: Spacing.md,
+    borderRadius: Radius.pill,
+    backgroundColor: Colors.surfaceRaised,
+    borderWidth: 1.5,
+    borderColor: Colors.border,
+  },
+  ringModeChip: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: Spacing.sm,
+    paddingHorizontal: Spacing.md,
+    borderRadius: Radius.pill,
+    backgroundColor: Colors.surfaceRaised,
+    borderWidth: 1.5,
+    borderColor: Colors.border,
+  },
+  ringModeText: {
+    fontSize: 12,
+    fontFamily: Fonts.bold,
+    color: Colors.textSecondary,
   },
   hapticsRow: {
     flexDirection: "row",

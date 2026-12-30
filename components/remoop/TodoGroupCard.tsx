@@ -6,7 +6,7 @@ import { TodoList, TodoTask } from '@/utils/types';
 import { useAccentColor } from '@/context/ThemeColorContext';
 import { useHaptics } from '@/hooks/useHaptics';
 import { getEmojiForTitle } from '@/utils/emojiUtils';
-import { formatInterval, formatDueDate } from '@/utils/date';
+import { formatInterval, formatDueDate, formatNotificationTime } from '@/utils/date';
 import { CarbonFiberBackground } from './Card';
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
 import Animated, { 
@@ -131,10 +131,14 @@ export const TodoGroupCard: React.FC<TodoGroupCardProps> = ({
 
   let nextDate = 0;
   let dueDateText = '';
+  let timeText = '';
   if (list.intervalDays > 0 && list.lastCompletedDate) {
     const completedDay = new Date(list.lastCompletedDate).setHours(0, 0, 0, 0);
     nextDate = completedDay + (list.intervalDays * 24 * 60 * 60 * 1000);
     dueDateText = formatDueDate(nextDate);
+    timeText = formatNotificationTime(list.lastCompletedDate);
+  } else if (list.createdAt) {
+    timeText = formatNotificationTime(list.createdAt);
   }
 
   const isAllCompletedVisually = totalCount > 0 && completedCount === totalCount;
@@ -223,17 +227,17 @@ export const TodoGroupCard: React.FC<TodoGroupCardProps> = ({
               )}
             </View>
 
-            {nextDate > 0 && (
+            {(nextDate > 0 || timeText) && (
               <View style={styles.footer}>
                 <View style={styles.leftFooter}>
                   <View style={styles.timeTag}>
                     <Ionicons 
-                      name={dueDateText === 'Today' ? "alert-circle" : "calendar-outline"} 
+                      name={dueDateText === 'Today' ? "alert-circle" : "time-outline"} 
                       size={14} 
                       color={dueDateText === 'Today' ? accentColor : Colors.textPrimary} 
                     />
                     <Text style={[styles.dueText, dueDateText === 'Today' ? { color: accentColor, fontFamily: Fonts.bold } : null]}>
-                      {dueDateText}
+                      {nextDate > 0 ? `${dueDateText} • ${timeText}` : timeText}
                     </Text>
                   </View>
                 </View>

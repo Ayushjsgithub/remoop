@@ -10,9 +10,11 @@ import {
   TextInput,
   NativeSyntheticEvent,
   NativeScrollEvent,
-  Keyboard
+  Keyboard,
+  Modal
 } from 'react-native';
 import { ScrollView as GHScrollView } from 'react-native-gesture-handler';
+import Animated, { useSharedValue, useAnimatedStyle, withSpring } from 'react-native-reanimated';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import * as Crypto from 'expo-crypto';
 import { format, addMonths, subMonths, isToday } from 'date-fns';
@@ -37,20 +39,64 @@ const ScrollPicker = ({
   data, 
   selectedValue, 
   onValueChange, 
-  label 
+  label,
+  isZoomed,
+  onToggleZoom,
+  accentColor,
+  onWrap,
 }: { 
   data: string[], 
   selectedValue: string, 
   onValueChange: (val: string) => void,
-  label: string
+  label: string,
+  isZoomed: boolean,
+  onToggleZoom: () => void,
+  accentColor: string,
+  onWrap?: (direction: 'next' | 'prev') => void,
 }) => {
   const { impact } = useHaptics();
   const scrollViewRef = useRef<GHScrollView>(null);
-  
+  const [isEditingText, setIsEditingText] = useState(false);
+  const [draftText, setDraftText] = useState(selectedValue);
+  const scale = useSharedValue(1);
+  const displayData = onWrap ? [data[data.length - 1], ...data, data[0]] : data;
+  const indexOffset = onWrap ? 1 : 0;
+
+  useEffect(() => {
+    scale.value = withSpring(isZoomed ? 1.1 : 1, { damping: 14, stiffness: 180 });
+  }, [isZoomed]);
+
+  useEffect(() => {
+    if (!isEditingText) {
+      setDraftText(selectedValue);
+    }
+  }, [selectedValue, isEditingText]);
+
+  const animatedWrapperStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.value }],
+  }));
+
   const onMomentumScrollEnd = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const y = event.nativeEvent.contentOffset.y;
-    const index = Math.round(y / ITEM_HEIGHT);
-    const newValue = data[index];
+    const rawIndex = Math.round(y / ITEM_HEIGHT);
+
+    if (onWrap) {
+      if (rawIndex === 0) {
+        onWrap('prev');
+        scrollViewRef.current?.scrollTo({ y: data.length * ITEM_HEIGHT, animated: false });
+        impact('medium');
+        return;
+      }
+      if (rawIndex === data.length + 1) {
+        onWrap('next');
+        scrollViewRef.current?.scrollTo({ y: ITEM_HEIGHT, animated: false });
+        impact('medium');
+        return;
+      }
+    }
+
+    const dataIndex = rawIndex - indexOffset;
+    const newValue = data[dataIndex];
     if (newValue !== undefined && newValue !== selectedValue) {
       onValueChange(newValue);
       impact('light');
@@ -60,41 +106,112 @@ const ScrollPicker = ({
   useEffect(() => {
     const index = data.indexOf(selectedValue);
     if (index !== -1) {
-      // Use requestAnimationFrame or a small timeout to ensure layout is measured
       const timer = setTimeout(() => {
-        scrollViewRef.current?.scrollTo({ y: index * ITEM_HEIGHT, animated: false });
+        scrollViewRef.current?.scrollTo({ y: (index + indexOffset) * ITEM_HEIGHT, animated: false });
       }, 150);
       return () => clearTimeout(timer);
     }
-  }, []);
+  }, [data.length, selectedValue]);
+
+  const scrollToValue = (val: string, animated = true) => {
+    const index = data.indexOf(val);
+    if (index !== -1) {
+      scrollViewRef.current?.scrollTo({ y: (index + indexOffset) * ITEM_HEIGHT, animated });
+    }
+  };
+
+  const commitDraftText = () => {
+    const parsed = parseInt(draftText, 10);
+    const maxVal = data.length - 1;
+    if (!isNaN(parsed)) {
+      const clamped = Math.max(0, Math.min(maxVal, parsed));
+      const formatted = clamped.toString().padStart(2, '0');
+      onValueChange(formatted);
+      setTimeout(() => scrollToValue(formatted, true), 50);
+      impact('light');
+    }
+    setIsEditingText(false);
+  };
 
   return (
     <View style={styles.pickerColumn}>
-      <Text style={styles.timeInputLabel}>{label}</Text>
-      <View style={styles.pickerWrapper}>
-        <View style={styles.selectionIndicator} />
-        <GHScrollView
-          ref={scrollViewRef}
-          showsVerticalScrollIndicator={false}
-          snapToInterval={ITEM_HEIGHT}
-          onMomentumScrollEnd={onMomentumScrollEnd}
-          decelerationRate="fast"
-          scrollEventThrottle={16}
-          nestedScrollEnabled={true}
-          contentContainerStyle={{ paddingVertical: ITEM_HEIGHT }}
-        >
-          {data.map((item, index) => (
-            <View key={index} style={styles.pickerItem}>
-              <Text style={[
-                styles.pickerItemText, 
-                item === selectedValue && styles.pickerItemTextActive
-              ]}>
-                {item}
-              </Text>
-            </View>
-          ))}
-        </GHScrollView>
-      </View>
+      <TouchableOpacity onPress={onToggleZoom} activeOpacity={0.7}>
+        <Text style={[styles.timeInputLabel, isZoomed && { color: accentColor }]}>{label}</Text>
+      </TouchableOpacity>
+      <Animated.View
+        style={[
+          styles.pickerWrapper,
+          animatedWrapperStyle,
+          isZoomed && { borderColor: accentColor, zIndex: 10 },
+        ]}
+      >
+        {isEditingText ? (
+          <View style={styles.pickerEditContainer}>
+            <TextInput
+              style={[styles.pickerEditInput, { color: Colors.textPrimary }]}
+              value={draftText}
+              onChangeText={(text) => setDraftText(text.replace(/[^0-9]/g, '').slice(0, 2))}
+              keyboardType="number-pad"
+              autoFocus
+              maxLength={2}
+              onBlur={commitDraftText}
+              onSubmitEditing={commitDraftText}
+              selectionColor={Colors.textPrimary}
+              underlineColorAndroid="transparent"
+            />
+            <Text style={styles.pickerEditHint}>Enter {label}</Text>
+          </View>
+        ) : (
+          <>
+            <View style={[styles.selectionIndicator, isZoomed && { backgroundColor: accentColor + '18' }]} pointerEvents="none" />
+            <GHScrollView
+              ref={scrollViewRef}
+              showsVerticalScrollIndicator={false}
+              snapToInterval={ITEM_HEIGHT}
+              onMomentumScrollEnd={onMomentumScrollEnd}
+              decelerationRate="fast"
+              scrollEventThrottle={16}
+              nestedScrollEnabled={true}
+              contentContainerStyle={{ paddingVertical: ITEM_HEIGHT }}
+            >
+              {displayData.map((item, index) => {
+                const isActive = item === selectedValue && index >= indexOffset && index < indexOffset + data.length;
+                return (
+                  <TouchableOpacity
+                    key={index}
+                    style={styles.pickerItem}
+                    activeOpacity={0.7}
+                    onPress={() => {
+                      if (isActive) {
+                        if (!isZoomed) {
+                          onToggleZoom();
+                        } else {
+                          setDraftText(selectedValue);
+                          setIsEditingText(true);
+                        }
+                        impact('light');
+                      } else {
+                        if (!isZoomed) onToggleZoom();
+                        onValueChange(item);
+                        scrollToValue(item, true);
+                        impact('light');
+                      }
+                    }}
+                  >
+                    <Text style={[
+                      styles.pickerItemText,
+                      isActive && styles.pickerItemTextActive,
+                      isActive && isZoomed && { color: accentColor },
+                    ]}>
+                      {item}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </GHScrollView>
+          </>
+        )}
+      </Animated.View>
     </View>
   );
 };
@@ -124,6 +241,8 @@ export default function AddEditScreen() {
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [showTimePicker, setShowTimePicker] = useState(false);
   const [customTime, setCustomTime] = useState({ hours: 0, minutes: 0 });
+  const [isTimePickerZoomed, setIsTimePickerZoomed] = useState(false);
+  const [ringMode, setRingMode] = useState<'default' | 'pulse' | 'long'>('default');
   
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -147,6 +266,7 @@ export default function AddEditScreen() {
           setCustomTime({ hours: sDate.getHours(), minutes: sDate.getMinutes() });
           setMode('reminder');
           setSelectedTimeSlot('custom'); // Assume custom if editing and has time
+          setRingMode(reminder.ringMode || 'default');
         }
       } else if (isEditingToDo && toDoId) {
         const toDos = await loadToDoLists();
@@ -235,6 +355,18 @@ export default function AddEditScreen() {
     setStartDate(newDate);
   };
 
+  const handleMinuteWrap = (direction: 'next' | 'prev') => {
+    const nextHour = direction === 'next'
+      ? (customTime.hours + 1) % 24
+      : (customTime.hours + 23) % 24;
+    const nextMinute = direction === 'next' ? 0 : 59;
+    const newTime = { hours: nextHour, minutes: nextMinute };
+    setCustomTime(newTime);
+    const newDate = new Date(startDate);
+    newDate.setHours(newTime.hours, newTime.minutes, 0, 0);
+    setStartDate(newDate);
+  };
+
   const handleSubmit = async () => {
     if (!validate()) return;
     
@@ -268,12 +400,15 @@ export default function AddEditScreen() {
       const startTimestamp = startDate.getTime();
       const newId = isEditing ? reminderId! : Crypto.randomUUID();
 
+      const overrideRingMode = ringMode === 'default' ? undefined : ringMode;
+
       let { notificationIds, nextDueDate } = await scheduleBatchNotifications(
         newId,
         title, 
         finalInterval,
         startTimestamp,
-        customEmoji
+        customEmoji,
+        overrideRingMode
       );
 
       // "Skip Past" Logic: If it's a new recurring task and nextDueDate is strictly before today,
@@ -295,7 +430,8 @@ export default function AddEditScreen() {
           title,
           finalInterval,
           futureNextDue,
-          customEmoji
+          customEmoji,
+          overrideRingMode
         );
         notificationIds = rescheduled.notificationIds;
         nextDueDate = rescheduled.nextDueDate;
@@ -309,7 +445,8 @@ export default function AddEditScreen() {
           notificationIds,
           nextDueDate,
           startDate: startTimestamp,
-          customEmoji
+          customEmoji,
+          ringMode: overrideRingMode,
         });
       } else {
         const newReminder = {
@@ -320,7 +457,8 @@ export default function AddEditScreen() {
           nextDueDate,
           startDate: startTimestamp,
           createdAt: Date.now(),
-          customEmoji
+          customEmoji,
+          ringMode: overrideRingMode,
         };
         await addReminder(newReminder);
       }
@@ -345,6 +483,7 @@ export default function AddEditScreen() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
+        scrollEnabled={!isTimePickerZoomed}
       >
         {!isEditing && (
           <View style={styles.segmentedControl}>
@@ -481,24 +620,97 @@ export default function AddEditScreen() {
 
             {selectedTimeSlot === 'custom' && (
               <View style={[styles.section, styles.customTimeContainer]}>
-                <Text style={styles.sectionLabel}>Set Custom Time</Text>
-                <View style={styles.timeInputRow}>
-                  <ScrollPicker 
-                    label="HH"
-                    data={hoursData}
-                    selectedValue={customTime.hours.toString().padStart(2, '0')}
-                    onValueChange={(v) => handleCustomTimeChangeScroll('hours', v)}
-                  />
-                  <Text style={styles.timeSeparator}>:</Text>
-                  <ScrollPicker 
-                    label="MM"
-                    data={minutesData}
-                    selectedValue={customTime.minutes.toString().padStart(2, '0')}
-                    onValueChange={(v) => handleCustomTimeChangeScroll('minutes', v)}
-                  />
+                <View style={styles.customTimeHeader}>
+                  <Text style={[styles.sectionLabel, { marginBottom: 0 }]}>Set Custom Time</Text>
+                  <Text style={styles.customTimeHint}>Tap to zoom & edit</Text>
+                </View>
+                <View style={styles.timePreviewBtn}>
+                  <View style={styles.inlineTimeInputs}>
+                    <TextInput
+                      style={[styles.inlineTimeInput, { color: accentColor }]}
+                      value={customTime.hours.toString().padStart(2, '0')}
+                      keyboardType="number-pad"
+                      maxLength={2}
+                      underlineColorAndroid="transparent"
+                      selectionColor={Colors.textPrimary}
+                      onChangeText={(text) => {
+                        const clean = text.replace(/[^0-9]/g, '');
+                        const num = clean === '' ? 0 : Math.min(23, parseInt(clean, 10));
+                        handleCustomTimeChangeScroll('hours', num.toString().padStart(2, '0'));
+                      }}
+                    />
+                    <Text style={[styles.inlineTimeColon, { color: accentColor }]}>:</Text>
+                    <TextInput
+                      style={[styles.inlineTimeInput, { color: accentColor }]}
+                      value={customTime.minutes.toString().padStart(2, '0')}
+                      keyboardType="number-pad"
+                      maxLength={2}
+                      underlineColorAndroid="transparent"
+                      selectionColor={Colors.textPrimary}
+                      onChangeText={(text) => {
+                        const clean = text.replace(/[^0-9]/g, '');
+                        const num = clean === '' ? 0 : Math.min(59, parseInt(clean, 10));
+                        handleCustomTimeChangeScroll('minutes', num.toString().padStart(2, '0'));
+                      }}
+                    />
+                  </View>
+                  <TouchableOpacity
+                    activeOpacity={0.7}
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      setIsTimePickerZoomed(true);
+                    }}
+                    style={styles.expandIconBtn}
+                  >
+                    <Ionicons name="expand-outline" size={20} color={Colors.textSecondary} />
+                  </TouchableOpacity>
                 </View>
               </View>
             )}
+
+            <Modal
+              visible={isTimePickerZoomed}
+              transparent
+              animationType="fade"
+              onRequestClose={() => setIsTimePickerZoomed(false)}
+            >
+              <View style={styles.timeModalOverlay}>
+                <View style={[styles.timeModalCard, { borderColor: accentColor }]}>
+                  <View style={styles.customTimeHeader}>
+                    <Text style={[styles.sectionLabel, { marginBottom: 0 }]}>Set Custom Time</Text>
+                    <TouchableOpacity
+                      onPress={() => setIsTimePickerZoomed(false)}
+                      style={[styles.zoomDoneBtn, { backgroundColor: accentColor + '22', borderColor: accentColor }]}
+                      activeOpacity={0.7}
+                    >
+                      <Text style={[styles.zoomDoneText, { color: accentColor }]}>Done</Text>
+                    </TouchableOpacity>
+                  </View>
+                  <View style={styles.timeInputRow}>
+                    <ScrollPicker 
+                      label="HH"
+                      data={hoursData}
+                      selectedValue={customTime.hours.toString().padStart(2, '0')}
+                      onValueChange={(v) => handleCustomTimeChangeScroll('hours', v)}
+                      isZoomed={true}
+                      onToggleZoom={() => setIsTimePickerZoomed(false)}
+                      accentColor={accentColor}
+                    />
+                    <Text style={styles.timeSeparator}>:</Text>
+                    <ScrollPicker 
+                      label="MM"
+                      data={minutesData}
+                      selectedValue={customTime.minutes.toString().padStart(2, '0')}
+                      onValueChange={(v) => handleCustomTimeChangeScroll('minutes', v)}
+                      isZoomed={true}
+                      onToggleZoom={() => setIsTimePickerZoomed(false)}
+                      accentColor={accentColor}
+                      onWrap={handleMinuteWrap}
+                    />
+                  </View>
+                </View>
+              </View>
+            </Modal>
           </>
         )}
 
@@ -519,6 +731,46 @@ export default function AddEditScreen() {
             onChangeText={setCustomInterval}
             error={errors.interval}
           />
+        )}
+
+        {mode === 'reminder' && (
+          <View style={styles.section}>
+            <Text style={styles.sectionLabel}>Alert Mode</Text>
+            <View style={styles.ringModeRow}>
+              {(
+                [
+                  { key: 'default', label: 'Default', icon: 'notifications-outline' },
+                  { key: 'pulse', label: 'Pulse', icon: 'pulse-outline' },
+                  { key: 'long', label: 'Long', icon: 'alarm-outline' },
+                ] as const
+              ).map((opt) => {
+                const active = ringMode === opt.key;
+                return (
+                  <TouchableOpacity
+                    key={opt.key}
+                    activeOpacity={0.8}
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      setRingMode(opt.key);
+                    }}
+                    style={[
+                      styles.ringModeChip,
+                      active && { borderColor: accentColor, backgroundColor: accentColor + '22' },
+                    ]}
+                  >
+                    <Ionicons
+                      name={opt.icon}
+                      size={14}
+                      color={active ? accentColor : Colors.textSecondary}
+                    />
+                    <Text style={[styles.ringModeChipText, active && { color: accentColor }]}>
+                      {opt.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
         )}
 
         <Button 
@@ -688,6 +940,117 @@ const styles = StyleSheet.create({
     borderRadius: Radius.lg,
     borderWidth: 1,
     borderColor: Colors.border,
+  },
+  customTimeHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  customTimeHint: {
+    fontSize: 11,
+    fontFamily: Fonts.medium,
+    color: Colors.textMuted,
+  },
+  timePreviewBtn: {
+    marginTop: Spacing.md,
+    height: 56,
+    borderRadius: Radius.md,
+    backgroundColor: Colors.surfaceRaised,
+    borderWidth: 1.5,
+    borderColor: Colors.border,
+    paddingHorizontal: Spacing.lg,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  timePreviewText: {
+    fontSize: 24,
+    fontFamily: Fonts.extraBold,
+    letterSpacing: 1,
+  },
+  inlineTimeInputs: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  inlineTimeInput: {
+    fontSize: 24,
+    fontFamily: Fonts.extraBold,
+    textAlign: 'center',
+    minWidth: 44,
+    paddingVertical: 4,
+    backgroundColor: 'transparent',
+  },
+  inlineTimeColon: {
+    fontSize: 24,
+    fontFamily: Fonts.extraBold,
+  },
+  expandIconBtn: {
+    padding: Spacing.sm,
+  },
+  timeModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.8)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: Spacing.xl,
+  },
+  timeModalCard: {
+    width: '100%',
+    backgroundColor: Colors.surface,
+    borderRadius: Radius.lg,
+    borderWidth: 1.5,
+    padding: Spacing.xl,
+  },
+  zoomDoneBtn: {
+    paddingHorizontal: Spacing.md,
+    paddingVertical: 4,
+    borderRadius: Radius.pill,
+    borderWidth: 1,
+  },
+  zoomDoneText: {
+    fontSize: 11,
+    fontFamily: Fonts.bold,
+  },
+  ringModeRow: {
+    flexDirection: 'row',
+    gap: Spacing.sm,
+  },
+  ringModeChip: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: Spacing.sm,
+    borderRadius: Radius.pill,
+    backgroundColor: Colors.surfaceRaised,
+    borderWidth: 1.5,
+    borderColor: Colors.border,
+  },
+  ringModeChipText: {
+    fontSize: 12,
+    fontFamily: Fonts.bold,
+    color: Colors.textSecondary,
+  },
+  pickerEditContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: Spacing.sm,
+  },
+  pickerEditInput: {
+    fontSize: 32,
+    fontFamily: Fonts.extraBold,
+    textAlign: 'center',
+    width: '100%',
+    paddingVertical: Spacing.xs,
+  },
+  pickerEditHint: {
+    fontSize: 10,
+    fontFamily: Fonts.medium,
+    color: Colors.textMuted,
+    marginTop: 2,
   },
   timeInputRow: {
     flexDirection: 'row',

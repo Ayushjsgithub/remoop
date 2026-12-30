@@ -21,6 +21,15 @@ export const formatDueDate = (timestamp: number): string => {
   return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 };
 
+export const formatNotificationTime = (timestamp: number): string => {
+  const date = new Date(timestamp);
+  return date.toLocaleTimeString('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  });
+};
+
 export const formatInterval = (days: number): string => {
   if (days === 0) return 'Once';
   if (days === 1) return 'Daily';

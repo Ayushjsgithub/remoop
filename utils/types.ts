@@ -7,7 +7,10 @@ export interface Reminder {
   startDate: number;
   nextDueDate: number;
   customEmoji?: string;
+  ringMode?: 'pulse' | 'long';
 }
+
+export type DashboardLayout = 'grid' | 'circles' | 'rings' | 'bar' | 'chips';
 
 export interface UserProfile {
   name: string;
@@ -16,6 +19,9 @@ export interface UserProfile {
   setupComplete: boolean;
   hapticsEnabled: boolean;
   strongRingsEnabled?: boolean;
+  ringMode?: 'pulse' | 'long';
+  dashboardLayout?: DashboardLayout;
+  showHomePills?: boolean;
 }
 
 export interface ToDoTask {

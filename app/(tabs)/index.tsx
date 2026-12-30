@@ -14,6 +14,7 @@ import { useAccentColor } from "@/context/ThemeColorContext";
 import {
   completeReminderInStorage,
   deleteReminderFromStorage,
+  updateReminderInStorage,
   loadHistory,
   loadReminders,
   loadTodoLists,
@@ -44,7 +45,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useToast } from "../_layout";
 import { Ionicons } from "@expo/vector-icons";
 import { Fonts, Radius, Shadows } from "@/constants/theme";
-import Animated, { FadeInUp, FadeOut } from "react-native-reanimated";
+import Animated, { FadeInUp, FadeOut, useSharedValue } from "react-native-reanimated";
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -128,7 +129,10 @@ export default function HomeScreen() {
   const handleSnooze = async (id: string) => {
     const reminder = reminders.find(r => r.id === id);
     if (reminder) {
+      const snoozedTime = Date.now() + 60 * 60 * 1000;
       await snoozeReminder(id, reminder.title);
+      await updateReminderInStorage(id, { nextDueDate: snoozedTime });
+      await fetchData(false);
       showToast('Snoozed for 1 hour ⏰', 'info');
     }
   };
@@ -166,6 +170,7 @@ export default function HomeScreen() {
   };
 
   const [confettis, setConfettis] = useState<{ id: number, x: number, y: number }[]>([]);
+  const scrollY = useSharedValue(0);
 
   const triggerConfetti = (x: number, y: number) => {
     const id = Date.now();
@@ -255,7 +260,28 @@ export default function HomeScreen() {
 
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
-      <Header profile={profile} />
+      <Header
+        profile={profile}
+        scrollY={scrollY}
+        stats={{
+          total: reminders.length,
+          tomorrow: tomorrowCount,
+          month: thisMonthCount,
+          todos: totalTodoTasksCount,
+        }}
+        onPressStat={(key) => {
+          if (key === 'tomorrow') {
+            const tomorrow = new Date();
+            tomorrow.setDate(tomorrow.getDate() + 1);
+            router.push({
+              pathname: '/(tabs)/explore',
+              params: { date: tomorrow.toISOString() },
+            });
+          } else {
+            router.push('/(tabs)/explore');
+          }
+        }}
+      />
 
       {/* Global Confetti Overlay */}
       <View style={StyleSheet.absoluteFill} pointerEvents="none">
@@ -269,6 +295,13 @@ export default function HomeScreen() {
         keyExtractor={(item) => item.id}
         stickySectionHeadersEnabled={false}
         showsVerticalScrollIndicator={false}
+        initialNumToRender={6}
+        maxToRenderPerBatch={8}
+        windowSize={5}
+        onScroll={(e) => {
+          scrollY.value = e.nativeEvent.contentOffset.y;
+        }}
+        scrollEventThrottle={16}
         ListHeaderComponent={
           <>
             {!bannerDismissed && (
@@ -293,64 +326,187 @@ export default function HomeScreen() {
                 <View style={[styles.tooltipArrow, { borderTopColor: accentColor + '40' }]} />
               </Animated.View>
             )}
-            <DraggableDashboardGrid
-              order={gridOrder}
-              setOrder={setGridOrder}
-              items={{
-                total: (variant) => (
-                  <CategoryCard
-                    variant={variant}
-                    title="Total"
-                    count={reminders.length}
-                    icon="albums-outline"
-                    color={Colors.pastelLavender}
-                    onPress={() => router.push('/(tabs)/explore')}
-                    style={{ width: '100%', height: '100%' }}
-                  />
-                ),
-                tomorrow: (variant) => (
-                  <CategoryCard
-                    variant={variant}
-                    title="Tomorrow"
-                    count={tomorrowCount}
-                    icon="calendar-outline"
-                    color={Colors.pastelMint}
-                    onPress={() => {
-                      const tomorrow = new Date();
-                      tomorrow.setDate(tomorrow.getDate() + 1);
-                      router.push({
-                        pathname: '/(tabs)/explore',
-                        params: { date: tomorrow.toISOString() }
-                      });
+            {profile?.showHomePills !== false && (() => {
+              const layout = profile?.dashboardLayout || 'circles';
+              const items = [
+                {
+                  key: 'total',
+                  label: 'Total',
+                  count: reminders.length,
+                  color: Colors.pastelLavender,
+                  icon: 'albums-outline' as const,
+                  onPress: () => router.push('/(tabs)/explore'),
+                },
+                {
+                  key: 'tomorrow',
+                  label: 'Tmrw',
+                  count: tomorrowCount,
+                  color: Colors.pastelMint,
+                  icon: 'calendar-outline' as const,
+                  onPress: () => {
+                    const tomorrow = new Date();
+                    tomorrow.setDate(tomorrow.getDate() + 1);
+                    router.push({
+                      pathname: '/(tabs)/explore',
+                      params: { date: tomorrow.toISOString() },
+                    });
+                  },
+                },
+                {
+                  key: 'month',
+                  label: 'Month',
+                  count: thisMonthCount,
+                  color: Colors.pastelPeach,
+                  icon: 'time-outline' as const,
+                  onPress: () => router.push('/(tabs)/explore'),
+                },
+                {
+                  key: 'todos',
+                  label: 'ToDos',
+                  count: totalTodoTasksCount,
+                  color: Colors.pastelSky,
+                  icon: 'checkbox-outline' as const,
+                  onPress: () => router.push('/(tabs)/explore'),
+                },
+              ];
+
+              if (layout === 'grid') {
+                return (
+                  <DraggableDashboardGrid
+                    order={gridOrder}
+                    setOrder={setGridOrder}
+                    items={{
+                      total: (variant) => (
+                        <CategoryCard
+                          variant={variant}
+                          title="Total"
+                          count={reminders.length}
+                          icon="albums-outline"
+                          color={Colors.pastelLavender}
+                          onPress={() => router.push('/(tabs)/explore')}
+                          style={{ width: '100%', height: '100%' }}
+                        />
+                      ),
+                      tomorrow: (variant) => (
+                        <CategoryCard
+                          variant={variant}
+                          title="Tomorrow"
+                          count={tomorrowCount}
+                          icon="calendar-outline"
+                          color={Colors.pastelMint}
+                          onPress={items[1].onPress}
+                          style={{ width: '100%', height: '100%' }}
+                        />
+                      ),
+                      month: (variant) => (
+                        <CategoryCard
+                          variant={variant}
+                          title="This Month"
+                          count={thisMonthCount}
+                          icon="time-outline"
+                          color={Colors.pastelPeach}
+                          onPress={() => router.push('/(tabs)/explore')}
+                          style={{ width: '100%', height: '100%' }}
+                        />
+                      ),
+                      todos: (variant) => (
+                        <CategoryCard
+                          variant={variant}
+                          title="ToDos"
+                          count={totalTodoTasksCount}
+                          icon="checkbox-outline"
+                          color={Colors.pastelSky}
+                          label="Task"
+                          onPress={() => router.push('/(tabs)/explore')}
+                          style={{ width: '100%', height: '100%' }}
+                        />
+                      ),
                     }}
-                    style={{ width: '100%', height: '100%' }}
                   />
-                ),
-                month: (variant) => (
-                  <CategoryCard
-                    variant={variant}
-                    title="This Month"
-                    count={thisMonthCount}
-                    icon="time-outline"
-                    color={Colors.pastelPeach}
-                    onPress={() => router.push('/(tabs)/explore')}
-                    style={{ width: '100%', height: '100%' }}
-                  />
-                ),
-                todos: (variant) => (
-                  <CategoryCard
-                    variant={variant}
-                    title="ToDos"
-                    count={totalTodoTasksCount}
-                    icon="checkbox-outline"
-                    color={Colors.pastelSky}
-                    label="Task"
-                    onPress={() => router.push('/(tabs)/explore')}
-                    style={{ width: '100%', height: '100%' }}
-                  />
-                )
-              }}
-            />
+                );
+              }
+
+              if (layout === 'rings') {
+                return (
+                  <View style={styles.circlePillsRow}>
+                    {items.map((item) => (
+                      <TouchableOpacity
+                        key={item.key}
+                        activeOpacity={0.85}
+                        onPress={item.onPress}
+                        style={[styles.ringPill, { borderColor: item.color }]}
+                      >
+                        <Ionicons name={item.icon} size={16} color={item.color} />
+                        <Text style={[styles.ringPillCount, { color: Colors.textPrimary }]}>{item.count}</Text>
+                        <Text style={[styles.ringPillLabel, { color: item.color }]}>{item.label}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                );
+              }
+
+              if (layout === 'bar') {
+                return (
+                  <View style={styles.dashboardRowWrap}>
+                    <View style={styles.glassBar}>
+                      {items.map((item, idx) => (
+                        <TouchableOpacity
+                          key={item.key}
+                          activeOpacity={0.75}
+                          onPress={item.onPress}
+                          style={[
+                            styles.glassBarItem,
+                            idx < items.length - 1 && styles.glassBarDivider,
+                          ]}
+                        >
+                          <Text style={[styles.glassBarCount, { color: item.color }]} numberOfLines={1}>{item.count}</Text>
+                          <Text style={styles.glassBarLabel} numberOfLines={1}>{item.label}</Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  </View>
+                );
+              }
+
+              if (layout === 'chips') {
+                return (
+                  <View style={styles.dashboardRowWrap}>
+                    <View style={styles.slimChipsRow}>
+                      {items.map((item) => (
+                        <TouchableOpacity
+                          key={item.key}
+                          activeOpacity={0.8}
+                          onPress={item.onPress}
+                          style={[styles.slimChip, { backgroundColor: item.color }]}
+                        >
+                          <Ionicons name={item.icon} size={12} color="#000000" />
+                          <Text style={styles.slimChipText} numberOfLines={1} adjustsFontSizeToFit>
+                            {item.count} {item.label}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  </View>
+                );
+              }
+
+              return (
+                <View style={styles.circlePillsRow}>
+                  {items.map((item) => (
+                    <TouchableOpacity
+                      key={item.key}
+                      activeOpacity={0.85}
+                      onPress={item.onPress}
+                      style={[styles.circlePill, { backgroundColor: item.color }]}
+                    >
+                      <Ionicons name={item.icon} size={18} color="#000000" />
+                      <Text style={styles.circlePillCount}>{item.count}</Text>
+                      <Text style={styles.circlePillLabel}>{item.label}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              );
+            })()}
           </>
         }
         renderSectionHeader={({ section: { title, isUpcoming } }) => (
@@ -429,6 +585,147 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: Colors.background,
+  },
+  circlePillsRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    paddingHorizontal: Spacing.xl,
+    marginBottom: Spacing.xl,
+    gap: 6,
+    width: "100%",
+  },
+  circlePill: {
+    flex: 1,
+    maxWidth: 74,
+    aspectRatio: 1,
+    borderRadius: Radius.pill,
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 2,
+  },
+  circlePillCount: {
+    fontSize: 16,
+    fontFamily: Fonts.extraBold,
+    color: "#000000",
+    lineHeight: 18,
+    marginTop: 1,
+  },
+  circlePillLabel: {
+    fontSize: 9,
+    fontFamily: Fonts.bold,
+    color: "rgba(0,0,0,0.65)",
+  },
+  tilesGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    paddingHorizontal: Spacing.xl,
+    marginBottom: Spacing.xl,
+    gap: Spacing.sm,
+  },
+  tileCard: {
+    width: "48.5%",
+    borderRadius: Radius.xl,
+    padding: Spacing.md,
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    minHeight: 92,
+  },
+  tileCount: {
+    fontSize: 26,
+    fontFamily: Fonts.extraBold,
+    color: "#000000",
+    marginTop: 4,
+  },
+  tileLabel: {
+    fontSize: 12,
+    fontFamily: Fonts.bold,
+    color: "rgba(0,0,0,0.65)",
+  },
+  ringPill: {
+    flex: 1,
+    maxWidth: 74,
+    aspectRatio: 1,
+    borderRadius: Radius.pill,
+    borderWidth: 2,
+    backgroundColor: Colors.surface,
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 2,
+  },
+  ringPillCount: {
+    fontSize: 16,
+    fontFamily: Fonts.extraBold,
+    lineHeight: 18,
+    marginTop: 1,
+  },
+  ringPillLabel: {
+    fontSize: 9,
+    fontFamily: Fonts.bold,
+  },
+  dashboardRowWrap: {
+    width: "100%",
+    paddingHorizontal: Spacing.xl,
+    marginBottom: Spacing.xl,
+  },
+  glassBar: {
+    flexDirection: "row",
+    alignSelf: "stretch",
+    backgroundColor: Colors.surfaceRaised,
+    borderRadius: Radius.pill,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    paddingVertical: Spacing.sm,
+    paddingHorizontal: Spacing.sm,
+    overflow: "hidden",
+  },
+  glassBarItem: {
+    flex: 1,
+    minWidth: 0,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 2,
+  },
+  glassBarDivider: {
+    borderRightWidth: 1,
+    borderRightColor: Colors.border,
+  },
+  glassBarDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    marginBottom: 2,
+  },
+  glassBarCount: {
+    fontSize: 16,
+    fontFamily: Fonts.extraBold,
+    color: Colors.textPrimary,
+  },
+  glassBarLabel: {
+    fontSize: 10,
+    fontFamily: Fonts.medium,
+    color: Colors.textSecondary,
+  },
+  slimChipsRow: {
+    flexDirection: "row",
+    alignSelf: "stretch",
+    flexWrap: "nowrap",
+    gap: 6,
+  },
+  slimChip: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 3,
+    paddingHorizontal: 4,
+    paddingVertical: 6,
+    borderRadius: Radius.pill,
+  },
+  slimChipText: {
+    fontSize: 10,
+    fontFamily: Fonts.extraBold,
+    color: "#000000",
   },
   listContent: {
     paddingBottom: 120, // Space for floating custom tab bar
